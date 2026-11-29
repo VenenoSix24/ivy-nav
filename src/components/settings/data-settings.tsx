@@ -12,9 +12,11 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
+import { PALETTE_CHANGE_EVENT, type PaletteChangeDetail } from "@/components/portal/theme-toggle";
 import { SettingsSection } from "@/components/settings/settings-section";
 import {
   AlertDialog,
@@ -27,6 +29,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { DEFAULT_PALETTE, resetBrowserPalette } from "@/lib/settings/appearance";
 import { cn } from "cn";
 
 const MAX_JSON_BYTES = 10 * 1024 * 1024;
@@ -82,6 +88,10 @@ export function DataSettings() {
   const [pendingRestore, setPendingRestore] = useState<Snapshot | null>(null);
   const [syncState, setSyncState] = useState<IconSyncState | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearConfirmText, setClearConfirmText] = useState("");
+  const [clearLocalIcons, setClearLocalIcons] = useState(true);
 
   const jsonInput = useRef<HTMLInputElement>(null);
   const dbInput = useRef<HTMLInputElement>(null);
@@ -298,6 +308,43 @@ export function DataSettings() {
     }
   }
 
+  async function clearAllData() {
+    if (clearing || clearConfirmText.trim() !== "清空") return;
+    setClearing(true);
+    const response = await fetch("/api/backup/clear", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true, clearLocalIcons }),
+    }).catch(() => null);
+    const payload: unknown = response ? await response.json().catch(() => null) : null;
+    setClearing(false);
+
+    if (!response?.ok) {
+      toast.error(readError(payload) ?? "清空失败：请检查数据库是否可写后重试。");
+      return;
+    }
+
+    const cleared = (
+      payload as { cleared?: { categories?: number; items?: number; iconSets?: number } } | null
+    )?.cleared;
+    const sync = readSyncState(payload);
+    if (sync) setSyncState(sync);
+
+    resetBrowserPalette(DEFAULT_PALETTE);
+    window.dispatchEvent(
+      new CustomEvent<PaletteChangeDetail>(PALETTE_CHANGE_EVENT, {
+        detail: { palette: DEFAULT_PALETTE, siteDefault: DEFAULT_PALETTE, isCustom: false },
+      }),
+    );
+
+    setClearOpen(false);
+    setClearConfirmText("");
+    toast.success(
+      `已清空：${cleared?.categories ?? 0} 个分类、${cleared?.items ?? 0} 个条目、${cleared?.iconSets ?? 0} 个自建图标集`,
+    );
+    router.refresh();
+  }
+
   const syncPercent =
     syncState && syncState.total > 0
       ? Math.min(100, Math.round((syncState.completed / syncState.total) * 100))
@@ -333,7 +380,7 @@ export function DataSettings() {
               />
               <Button
                 variant="outline"
-                disabled={importing || previewing}
+                disabled={importing || previewing || clearing}
                 onClick={() => jsonInput.current?.click()}
                 className="h-9 rounded-xl px-4 text-[13px]"
               >
@@ -343,6 +390,24 @@ export function DataSettings() {
                   <Upload className="size-3.5" />
                 )}
                 {previewing ? "校验中…" : importing ? "导入中…" : "导入 JSON"}
+              </Button>
+
+              <Button
+                variant="outline"
+                disabled={importing || previewing || clearing || busy}
+                onClick={() => {
+                  setClearConfirmText("");
+                  setClearLocalIcons(true);
+                  setClearOpen(true);
+                }}
+                className="text-destructive hover:text-destructive hover:bg-destructive/10 ml-auto h-9 rounded-xl px-4 text-[13px]"
+              >
+                {clearing ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="size-3.5" />
+                )}
+                {clearing ? "清空中…" : "清空数据"}
               </Button>
             </div>
             <p className="text-muted-foreground mt-2 text-[12px] leading-relaxed">
@@ -618,6 +683,66 @@ export function DataSettings() {
             >
               确认恢复
             </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={clearOpen}
+        onOpenChange={(open) => {
+          if (!clearing) {
+            setClearOpen(open);
+            if (!open) setClearConfirmText("");
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>清空全部导航数据？</AlertDialogTitle>
+            <AlertDialogDescription>
+              将永久删除所有分类、网站条目、标签、自建图标集与外观设置，无法撤销。管理员账号、登录状态与服务器上的
+              .db 备份快照不会受到影响。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <div className="space-y-3 py-1">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="clear-local-icons" className="text-[13px] font-normal">
+                同时清理本地上传图标与图标缓存文件
+              </Label>
+              <Switch
+                id="clear-local-icons"
+                checked={clearLocalIcons}
+                onCheckedChange={setClearLocalIcons}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="clear-confirm-input" className="text-muted-foreground text-[12px]">
+                请输入「清空」以确认继续
+              </Label>
+              <Input
+                id="clear-confirm-input"
+                value={clearConfirmText}
+                onChange={(event) => setClearConfirmText(event.target.value)}
+                placeholder="清空"
+                autoComplete="off"
+                className="h-9 rounded-xl text-[14px]"
+              />
+            </div>
+          </div>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={clearing}>取消</AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={clearing || clearConfirmText.trim() !== "清空"}
+              onClick={() => void clearAllData()}
+            >
+              {clearing ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {clearing ? "清空中…" : "确认清空"}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
