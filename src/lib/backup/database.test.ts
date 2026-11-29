@@ -4,14 +4,15 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb, getSqlite } from "@/db/client";
-import { categories, items, users } from "@/db/schema";
+import { categories, iconSets, items, settings, tags, users } from "@/db/schema";
 import { createSnapshot, inspectUploadedDatabase, restoreUploadedDatabase } from "./database";
+import { clearPortalData } from "./document";
 
 let dir: string;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "ivy-nav-db-backup-"));
-  process.env.DATABASE_PATH = path.join(dir, "portal.db");
+  process.env.DATABASE_PATH = path.join(dir, "data", "portal.db");
   const g = globalThis as unknown as { __ivyNavDb?: unknown; __ivyNavSqlite?: unknown };
   delete g.__ivyNavDb;
   delete g.__ivyNavSqlite;
@@ -47,7 +48,7 @@ describe("uploaded database backup inspection and restore", () => {
       .run();
 
     const snap = createSnapshot();
-    const snapBytes = fs.readFileSync(path.join(dir, "..", "backups", snap.name));
+    const snapBytes = fs.readFileSync(path.join(dir, "backups", snap.name));
 
     // 切换到新服务器数据库，拥有不同的管理员与初始数据
     getSqlite().close();
@@ -104,5 +105,45 @@ describe("uploaded database backup inspection and restore", () => {
 
     const badBytes = fs.readFileSync(badDbPath);
     expect(() => inspectUploadedDatabase(badBytes)).toThrow();
+  });
+
+  it("clears portal content and local icon directories while preserving admin users and snapshots", () => {
+    const db = getDb();
+    db.insert(users).values({ username: "ivy", passwordHash: "hash" }).run();
+    const [cat] = db.insert(categories).values({ name: "工具" }).returning().all();
+    db.insert(items)
+      .values({ categoryId: cat!.id, title: "GitHub", url: "https://github.com" })
+      .run();
+    db.insert(tags).values({ name: "Dev" }).run();
+    db.insert(settings).values({ key: "appearance.palette", value: "blue" }).run();
+    db.insert(iconSets).values({ name: "自建集", source: "library" }).run();
+
+    const snap = createSnapshot();
+    const snapPath = path.join(dir, "backups", snap.name);
+    const uploadDir = path.join(dir, "data", "uploads");
+    const libraryDir = path.join(dir, "data", "library-icons");
+    fs.mkdirSync(uploadDir, { recursive: true });
+    fs.mkdirSync(libraryDir, { recursive: true });
+    fs.writeFileSync(path.join(uploadDir, "a.png"), "png");
+    fs.writeFileSync(path.join(libraryDir, "b.bin"), "bin");
+
+    const cleared = clearPortalData(db, { clearLocalIcons: true });
+    expect(cleared).toEqual({ categories: 1, items: 1, iconSets: 1 });
+
+    expect(db.select().from(categories).all()).toHaveLength(0);
+    expect(db.select().from(items).all()).toHaveLength(0);
+    expect(db.select().from(tags).all()).toHaveLength(0);
+    expect(db.select().from(settings).all()).toHaveLength(0);
+    expect(db.select().from(iconSets).all()).toHaveLength(0);
+    expect(
+      db
+        .select()
+        .from(users)
+        .all()
+        .map((u) => u.username),
+    ).toEqual(["ivy"]);
+    expect(fs.existsSync(uploadDir)).toBe(false);
+    expect(fs.existsSync(libraryDir)).toBe(false);
+    expect(fs.existsSync(snapPath)).toBe(true);
   });
 });

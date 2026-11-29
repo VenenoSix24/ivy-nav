@@ -286,3 +286,10 @@ export function triggerIconResync(onlyFailed = false): IconSyncState {
   }
   return startIconSyncJob();
 }
+
+/** 中止进行中的后台图标补全并重置状态 */
+export function resetIconSyncJob(): IconSyncState {
+  globalForSync.__ivyNavIconSyncRunId = randomUUID();
+  globalForSync.__ivyNavIconSyncState = defaultState();
+  return getIconSyncState();
+}

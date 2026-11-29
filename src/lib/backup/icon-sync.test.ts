@@ -4,7 +4,12 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { items } from "@/db/schema";
-import { getIconSyncState, startIconSyncJob, triggerIconResync } from "./icon-sync";
+import {
+  getIconSyncState,
+  resetIconSyncJob,
+  startIconSyncJob,
+  triggerIconResync,
+} from "./icon-sync";
 
 let dir: string;
 
@@ -92,5 +97,10 @@ describe("icon-sync", () => {
     expect(state.status).toBe("completed");
     expect(state.failed).toBe(1);
     expect(state.failures[0]?.title).toBe("Broken Icon");
+
+    const reset = resetIconSyncJob();
+    expect(reset.status).toBe("idle");
+    expect(reset.total).toBe(0);
+    expect(reset.failures).toHaveLength(0);
   });
 });

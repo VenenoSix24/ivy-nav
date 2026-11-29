@@ -1,5 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import { asc, eq } from "drizzle-orm";
-import type { Db } from "@/db/client";
+import { resolveDatabasePath, type Db } from "@/db/client";
 import { categories, iconSets, itemTags, items, settings, tags } from "@/db/schema";
 import { normalizeTagNames } from "@/lib/portal/schemas";
 import { PALETTE_SETTING_KEY } from "@/lib/settings/appearance";
@@ -201,4 +203,46 @@ export function applyBackupDocument(db: Db, document: BackupDocument): ImportSum
 export function exportFileName(now = new Date()): string {
   const stamp = now.toISOString().slice(0, 19).replace(/[:T]/g, "-");
   return `ivy-nav-export-${stamp}.json`;
+}
+
+const LOCAL_ICON_DIRS = [
+  "uploads",
+  "library-icons",
+  "favicon-cache",
+  "iconify-cache",
+  "icon-set-cache",
+] as const;
+
+/** 清空全站业务内容与设置（保留管理员账号、登录会话与数据库备份快照） */
+export function clearPortalData(
+  db: Db,
+  options: { clearLocalIcons?: boolean } = {},
+): ImportSummary {
+  const summary = db.transaction(() => {
+    const categoryCount = db.select({ id: categories.id }).from(categories).all().length;
+    const itemCount = db.select({ id: items.id }).from(items).all().length;
+    const iconSetCount = db.select({ id: iconSets.id }).from(iconSets).all().length;
+
+    db.delete(itemTags).run();
+    db.delete(items).run();
+    db.delete(categories).run();
+    db.delete(tags).run();
+    db.delete(settings).run();
+    db.delete(iconSets).run();
+
+    return {
+      categories: categoryCount,
+      items: itemCount,
+      iconSets: iconSetCount,
+    };
+  });
+
+  if (options.clearLocalIcons !== false) {
+    const dataDir = path.dirname(resolveDatabasePath());
+    for (const dirName of LOCAL_ICON_DIRS) {
+      fs.rmSync(path.join(dataDir, dirName), { recursive: true, force: true });
+    }
+  }
+
+  return summary;
 }
