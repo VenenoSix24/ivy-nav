@@ -15,8 +15,8 @@ import { useMounted } from "@/hooks/use-mounted";
 import {
   DEFAULT_PALETTE,
   PALETTES,
-  clearPaletteCookie,
-  paletteCookie,
+  applyBrowserPalette,
+  resetBrowserPalette,
   type PaletteId,
 } from "@/lib/settings/appearance";
 
@@ -80,15 +80,13 @@ export function ThemeToggle({
   const activeSwatch = activeMeta.swatch[dark ? "dark" : "light"];
 
   function pickPalette(next: PaletteId) {
-    document.documentElement.setAttribute("data-palette", next);
-    document.cookie = paletteCookie(next);
+    applyBrowserPalette(next, true);
     setPalette(next);
     setIsCustom(true);
   }
 
   function resetToDefault() {
-    document.documentElement.setAttribute("data-palette", siteDefault);
-    document.cookie = clearPaletteCookie();
+    resetBrowserPalette(siteDefault);
     setPalette(siteDefault);
     setIsCustom(false);
   }
@@ -108,7 +106,7 @@ export function ThemeToggle({
       return;
     }
 
-    document.cookie = clearPaletteCookie();
+    resetBrowserPalette();
     setSiteDefault(palette);
     setIsCustom(false);
     window.dispatchEvent(

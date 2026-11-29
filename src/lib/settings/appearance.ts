@@ -36,6 +36,24 @@ export function clearPaletteCookie(): string {
   return `${PALETTE_COOKIE}=; path=/; max-age=0; samesite=lax`;
 }
 
+/** 在浏览器端应用配色并按需写入个人偏好 Cookie（抽离到组件外避免触发 React Compiler 不可变规则） */
+export function applyBrowserPalette(palette: PaletteId, persistCookie = false): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.setAttribute("data-palette", palette);
+  if (persistCookie) {
+    document.cookie = paletteCookie(palette);
+  }
+}
+
+/** 清除浏览器个人配色 Cookie，并按需恢复为指定默认配色 */
+export function resetBrowserPalette(fallback?: PaletteId): void {
+  if (typeof document === "undefined") return;
+  if (fallback) {
+    document.documentElement.setAttribute("data-palette", fallback);
+  }
+  document.cookie = clearPaletteCookie();
+}
+
 /** 从 Cookie 字符串中安全解析个人配色偏好 */
 export function parsePaletteFromCookieString(cookieString: string): PaletteId | null {
   for (const part of cookieString.split(";")) {
