@@ -49,6 +49,76 @@ describe("parseBackupDocument", () => {
     }
   });
 
+  it("validates structured library icon values and rejects malformed ones", () => {
+    const ok = parseBackupDocument({
+      ...valid,
+      items: [
+        {
+          title: "GitHub",
+          url: "https://github.com",
+          iconType: "simple-icons",
+          iconValue: '{"name":"github","color":"#181717"}',
+        },
+        {
+          title: "ChatGPT",
+          url: "https://chatgpt.com",
+          iconType: "iconify",
+          iconValue: '{"name":"simple-icons:openai"}',
+        },
+        {
+          title: "Bilibili",
+          url: "https://bilibili.com",
+          iconType: "icon-set",
+          iconValue: '{"set":"常用软件","name":"bilibili","ext":"png"}',
+        },
+      ],
+    });
+    expect(ok.ok).toBe(true);
+
+    const bad = parseBackupDocument({
+      ...valid,
+      items: [
+        {
+          title: "Bad",
+          url: "https://example.com",
+          iconType: "iconify",
+          iconValue: '{"name":"../../etc/passwd"}',
+        },
+      ],
+    });
+    expect(bad.ok).toBe(false);
+  });
+
+  it("rejects unsafe iconSets URLs and invalid setting values", () => {
+    const badSet = parseBackupDocument({
+      ...valid,
+      iconSets: [
+        {
+          name: "BadSet",
+          source: "library",
+          metadata: {
+            url: "https://example.com/set.json",
+            icons: [{ name: "xss", url: "javascript:alert(1)" }],
+          },
+        },
+      ],
+    });
+    expect(badSet.ok).toBe(false);
+
+    const badSetting = parseBackupDocument({
+      ...valid,
+      settings: [{ key: "appearance.palette", value: "not-a-palette" }],
+    });
+    expect(badSetting.ok).toBe(false);
+  });
+
+  it("rejects prototype pollution payloads", () => {
+    const polluted = JSON.parse(
+      `{"format":"ivy-nav","version":${BACKUP_VERSION},"categories":[],"items":[],"__proto__":{"polluted":true}}`,
+    );
+    expect(parseBackupDocument(polluted).ok).toBe(false);
+  });
+
   it("rejects non-objects and null", () => {
     expect(parseBackupDocument(null).ok).toBe(false);
     expect(parseBackupDocument("{}").ok).toBe(false);
@@ -62,7 +132,6 @@ describe("parseBackupDocument", () => {
   });
 
   it("takes the icon flags when it has them and defaults them when it does not", () => {
-    // 旧备份里没有这两项
     const withFlags = parseBackupDocument({
       ...valid,
       items: [{ ...valid.items[0], iconPlate: false, iconMono: true }],

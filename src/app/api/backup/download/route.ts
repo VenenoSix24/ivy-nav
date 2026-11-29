@@ -15,6 +15,7 @@ export async function GET(request: Request) {
         "content-type": "application/octet-stream",
         "content-disposition": `attachment; filename="${name}"`,
         "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
       },
     });
   });

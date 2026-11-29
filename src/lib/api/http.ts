@@ -41,3 +41,39 @@ export function clientIp(request: Request): string {
   if (forwarded) return forwarded.split(",")[0]!.trim();
   return request.headers.get("x-real-ip") ?? "unknown";
 }
+
+/** 按字节上限流式读取请求文本，防止超大请求打爆内存 */
+export async function readTextWithLimit(
+  request: Request,
+  maxBytes: number,
+): Promise<{ ok: true; text: string } | { ok: false; reason: "too_large" | "empty" }> {
+  const declared = Number(request.headers.get("content-length") ?? Number.NaN);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return { ok: false, reason: "too_large" };
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) {
+    const text = await request.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) return { ok: false, reason: "too_large" };
+    if (!text.trim()) return { ok: false, reason: "empty" };
+    return { ok: true, text };
+  }
+
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return { ok: false, reason: "too_large" };
+    }
+    chunks.push(Buffer.from(value));
+  }
+
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (!text.trim()) return { ok: false, reason: "empty" };
+  return { ok: true, text };
+}

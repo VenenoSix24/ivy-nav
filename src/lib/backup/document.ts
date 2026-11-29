@@ -2,8 +2,12 @@ import { asc, eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { categories, iconSets, itemTags, items, settings, tags } from "@/db/schema";
 import { normalizeTagNames } from "@/lib/portal/schemas";
+import { PALETTE_SETTING_KEY } from "@/lib/settings/appearance";
+import { ICON_FIT_SETTING_KEY } from "@/lib/settings/icon-fit";
 import { normalizeUrl } from "@/lib/utils/url";
 import { BACKUP_FORMAT, BACKUP_VERSION, type BackupDocument } from "./schema";
+
+const ALLOWED_SETTING_KEYS = new Set([PALETTE_SETTING_KEY, ICON_FIT_SETTING_KEY]);
 
 /** 导出的是内容而不是数据库文件，条目按分类名与标签名关联 */
 export function buildBackupDocument(db: Db): BackupDocument {
@@ -54,12 +58,18 @@ export function buildBackupDocument(db: Db): BackupDocument {
       tags: (tagsByItem.get(row.id) ?? []).sort(),
     })),
     tags: tagRows.map((row) => ({ name: row.name })),
-    settings: settingRows.map((row) => ({ key: row.key, value: row.value })),
+    settings: settingRows
+      .filter((row) => ALLOWED_SETTING_KEYS.has(row.key))
+      .map((row) => ({ key: row.key, value: row.value })),
     iconSets: iconSetRows.map((row) => ({
       name: row.name,
       source: row.source,
       version: row.version,
-      metadata: row.metadata,
+      metadata: row.metadata as BackupDocument["iconSets"] extends Array<infer T>
+        ? T extends { metadata?: infer M }
+          ? M
+          : never
+        : never,
     })),
   };
 }
@@ -67,6 +77,7 @@ export function buildBackupDocument(db: Db): BackupDocument {
 export interface ImportSummary {
   categories: number;
   items: number;
+  iconSets: number;
 }
 
 /** 用备份内容替换现有内容，整段一个事务；users 与 sessions 不动 */
@@ -128,7 +139,6 @@ export function applyBackupDocument(db: Db, document: BackupDocument): ImportSum
           description: entry.description ?? null,
           iconType: entry.iconType ?? "favicon",
           iconValue: entry.iconValue ?? null,
-          // 旧备份里没有这两项，取默认值
           iconPlate: entry.iconPlate ?? true,
           iconMono: entry.iconMono ?? false,
           iconFit: entry.iconFit ?? null,
@@ -155,6 +165,7 @@ export function applyBackupDocument(db: Db, document: BackupDocument): ImportSum
     }
 
     for (const entry of document.settings ?? []) {
+      if (!ALLOWED_SETTING_KEYS.has(entry.key) || entry.value === undefined) continue;
       db.insert(settings)
         .values({ key: entry.key, value: entry.value })
         .onConflictDoUpdate({
@@ -164,8 +175,10 @@ export function applyBackupDocument(db: Db, document: BackupDocument): ImportSum
         .run();
     }
 
+    let insertedSets = 0;
     for (const entry of document.iconSets ?? []) {
-      db.insert(iconSets)
+      const result = db
+        .insert(iconSets)
         .values({
           name: entry.name,
           source: entry.source,
@@ -174,9 +187,14 @@ export function applyBackupDocument(db: Db, document: BackupDocument): ImportSum
         })
         .onConflictDoNothing()
         .run();
+      if (result.changes > 0) insertedSets += 1;
     }
 
-    return { categories: categoryIdByName.size, items: document.items.length };
+    return {
+      categories: categoryIdByName.size,
+      items: document.items.length,
+      iconSets: insertedSets,
+    };
   });
 }
 
