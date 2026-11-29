@@ -8,7 +8,12 @@ import { cn } from "cn";
 import { PALETTE_CHANGE_EVENT, type PaletteChangeDetail } from "@/components/portal/theme-toggle";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { useMounted } from "@/hooks/use-mounted";
-import { clearPaletteCookie, PALETTES, type PaletteId } from "@/lib/settings/appearance";
+import {
+  PALETTES,
+  applyBrowserPalette,
+  resetBrowserPalette,
+  type PaletteId,
+} from "@/lib/settings/appearance";
 
 const MODES = [
   { value: "light", label: "浅色", Icon: Sun },
@@ -32,8 +37,7 @@ export function AppearanceSettings({ initialPalette }: AppearanceSettingsProps) 
     if (next === palette || pending) return;
     const previous = palette;
 
-    // 用 setAttribute 而不是改 dataset：后者会被 React Compiler 的不可变规则拦下
-    document.documentElement.setAttribute("data-palette", next);
+    applyBrowserPalette(next);
     setPalette(next);
     setPending(true);
 
@@ -45,14 +49,14 @@ export function AppearanceSettings({ initialPalette }: AppearanceSettingsProps) 
     setPending(false);
 
     if (!response?.ok) {
-      document.documentElement.setAttribute("data-palette", previous);
+      applyBrowserPalette(previous);
       setPalette(previous);
       toast.error("配色没能保存：请检查网络后重试。");
       return;
     }
 
     // 站长更新全局默认配色时，清掉本浏览器的个人覆盖 Cookie，确保立刻与全站默认保持一致
-    document.cookie = clearPaletteCookie();
+    resetBrowserPalette();
     window.dispatchEvent(
       new CustomEvent<PaletteChangeDetail>(PALETTE_CHANGE_EVENT, {
         detail: { palette: next, siteDefault: next, isCustom: false },
