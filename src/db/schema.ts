@@ -56,7 +56,7 @@ export const items = sqliteTable("items", {
   description: text("description"),
   url: text("url").notNull(),
   iconType: text("icon_type", {
-    enum: ["favicon", "emoji", "lucide", "simple-icons", "iconify", "upload", "none"],
+    enum: ["favicon", "emoji", "lucide", "simple-icons", "iconify", "icon-set", "upload", "none"],
   })
     .notNull()
     .default("favicon"),

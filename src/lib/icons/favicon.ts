@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readCache as readCached, writeCache as writeCached } from "./cache";
 import { fetchWithTimeout, readBody, readText } from "@/lib/net/fetch";
+import { withExternalRateLimit } from "@/lib/net/rate-control";
 import {
   ICON_SOURCES,
   type IconCandidate,
@@ -52,6 +53,13 @@ function readCache(origin: string, source: CacheKey): IconPayload | null {
 
 function writeCache(origin: string, source: CacheKey, payload: IconPayload): void {
   writeCached(CACHE_NAMESPACE, `${source}\n${origin}`, payload);
+}
+
+/** 检查站点图标是否已存在本地缓存 */
+export function hasCachedFavicon(pageUrl: URL, preferred?: string | null): boolean {
+  const picked = normalizeIconSource(preferred);
+  if (picked && readCache(pageUrl.origin, picked)) return true;
+  return readCache(pageUrl.origin, "auto") !== null;
 }
 
 /** 图标格式靠文件头判断，不看 Content-Type */
@@ -447,20 +455,25 @@ export async function resolveFavicon(
     let page: string | null | undefined;
 
     try {
-      for (const source of sourcesInOrder()) {
-        // 先看单来源的缓存
-        let payload = readCache(origin, source);
-        if (!payload) {
-          if (needsPageHtml(source) && page === undefined) page = await pageHtml(pageUrl);
-          payload = (await fetchFromSource(source, pageUrl, page ?? null)).payload;
-        }
-        if (!payload) continue;
+      let resolved: IconPayload | null = null;
+      await withExternalRateLimit(pageUrl.hostname, async () => {
+        for (const source of sourcesInOrder()) {
+          // 先看单来源的缓存
+          let payload = readCache(origin, source);
+          if (!payload) {
+            if (needsPageHtml(source) && page === undefined) page = await pageHtml(pageUrl);
+            payload = (await fetchFromSource(source, pageUrl, page ?? null)).payload;
+          }
+          if (!payload) continue;
 
-        misses.delete(origin);
-        writeCache(origin, source, payload);
-        writeCache(origin, "auto", payload);
-        return payload;
-      }
+          misses.delete(origin);
+          writeCache(origin, source, payload);
+          writeCache(origin, "auto", payload);
+          resolved = payload;
+          return;
+        }
+      });
+      if (resolved) return resolved;
     } catch {
       // 拿不到一律返回 null，不把异常抛给路由
     }

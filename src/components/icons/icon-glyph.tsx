@@ -13,6 +13,7 @@ import {
   type FitTransform,
   type IconFitId,
 } from "@/lib/icons/fit";
+import { isLibraryIconType, isSvgIconSpec } from "@/lib/icons/library-spec";
 
 export interface IconSpec {
   type: IconType;
@@ -43,6 +44,8 @@ interface IconGlyphProps {
   title: string;
   /** favicon 来源地址 */
   faviconSrc: string;
+  /** 结构化图标库来源地址 */
+  librarySrc?: string;
   className?: string;
 }
 
@@ -53,9 +56,9 @@ export function iconBox(plate: boolean, fit: IconFitId = DEFAULT_ICON_FIT): Reac
 }
 
 /** 渲染一种图标 */
-export function IconGlyph({ spec, title, faviconSrc, className }: IconGlyphProps) {
-  /** 取回来的图不可用（占位图、破图）时才回退到首字母 */
-  const [broken, setBroken] = useState(false);
+export function IconGlyph({ spec, title, faviconSrc, librarySrc = "", className }: IconGlyphProps) {
+  /** 取回来的图不可用（占位图、破图）时才回退到首字母；按 src 记录避免切换图标后残留旧状态 */
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
   /** 「自动裁边」量出来的缩放与平移，带来源 */
   const [trim, setTrim] = useState<{ src: string; transform: FitTransform | null } | null>(null);
 
@@ -65,7 +68,7 @@ export function IconGlyph({ spec, title, faviconSrc, className }: IconGlyphProps
   const decide = useCallback((image: HTMLImageElement | null) => {
     if (!image || !image.complete) return;
     if (image.naturalWidth <= 1 || image.naturalHeight <= 1) {
-      setBroken(true);
+      setBrokenSrc(image.getAttribute("src") ?? image.src);
       return;
     }
 
@@ -99,12 +102,18 @@ export function IconGlyph({ spec, title, faviconSrc, className }: IconGlyphProps
     });
   }
 
-  if (spec.type === "upload" || spec.type === "favicon") {
-    const src = spec.type === "upload" ? `/api/icons/file/${spec.value}` : faviconSrc;
+  if (spec.type === "upload" || spec.type === "favicon" || isLibraryIconType(spec.type)) {
+    const src =
+      spec.type === "upload"
+        ? `/api/icons/file/${spec.value}`
+        : isLibraryIconType(spec.type)
+          ? librarySrc
+          : faviconSrc;
     const hasSource = spec.type === "upload" ? Boolean(spec.value?.trim()) : Boolean(src.trim());
     if (!hasSource) return <LetterMark title={title} className={className} />;
 
-    const darkMono = spec.mono === true && /\.svg(\?|$)/i.test(src);
+    const darkMono = spec.mono === true && isSvgIconSpec(spec);
+    const broken = brokenSrc === src;
     // 只有「自动裁边」会套裁边换算出来的 transform
     const applied = fit === "auto" && trim && trim.src === src ? trim.transform : null;
     const clipped = fit !== "contain";
@@ -139,7 +148,7 @@ export function IconGlyph({ spec, title, faviconSrc, className }: IconGlyphProps
             style={transform ? { transform } : undefined}
             ref={decide}
             onLoad={(event) => decide(event.currentTarget)}
-            onError={() => setBroken(true)}
+            onError={() => setBrokenSrc(src)}
           />
         )}
         {darkMono ? (

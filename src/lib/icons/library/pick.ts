@@ -1,35 +1,18 @@
-import { createHash } from "node:crypto";
-import { UploadError, saveUpload } from "@/lib/icons/uploads";
-import { sniffImageType } from "@/lib/icons/favicon";
+import type { LibraryIconType } from "@/lib/icons/library-spec";
+import { encodeLibraryIconValue, normalizeHexColor } from "@/lib/icons/library-spec";
 import { findSource } from "./index";
-
-/** 把图标库里挑中的那一张落成本地文件，与手动上传走同一条路 */
-
-/** 允许存下来的格式与上传一致 */
-const STORABLE: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/svg+xml": "svg",
-};
+import { findIconSet } from "./sets";
+import { sanitizeLibraryPayload, writeStoredLibraryIcon } from "./store";
 
 export class PickError extends Error {}
 
-/** `simple-icons-github-181717` 这样的名字，人能一眼看出这张图的来路 */
-function readableName(library: string, name: string, color: string | null): string {
-  const parts = [library, name, color?.replace("#", "") ?? ""]
-    .join("-")
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-|-$/g, "");
-  return parts.slice(0, 48).replace(/-$/, "");
-}
-
 export interface PickResult {
-  filename: string;
+  iconType: LibraryIconType;
+  iconValue: string;
+  ext: string;
 }
 
+/** 选用图标库中的一张图标：校验并落盘缓存后，返回结构化来源元数据 */
 export async function pickLibraryIcon(
   library: string,
   name: string,
@@ -38,27 +21,37 @@ export async function pickLibraryIcon(
   const source = findSource(library);
   if (!source) throw new PickError("图标库不存在：请重新选择。");
 
-  const payload = await source.fetchIcon(name, color);
+  let iconType: LibraryIconType;
+  let setName: string | null = null;
+  if (library === "simple-icons" || library === "iconify") {
+    iconType = library;
+  } else {
+    const match = /^set:(\d+)$/.exec(library);
+    const setRow = match ? findIconSet(Number(match[1])) : null;
+    if (!setRow) throw new PickError("自建图标集不存在：请重新选择。");
+    iconType = "icon-set";
+    setName = setRow.name;
+  }
+
+  const normalizedColor = iconType === "icon-set" ? null : normalizeHexColor(color);
+  const payload = await source.fetchIcon(name, normalizedColor);
   if (!payload) throw new PickError("这张图标取不到：换一张，或稍后再试。");
 
-  const contentType = sniffImageType(payload.body);
-  if (!contentType || !STORABLE[contentType]) {
-    throw new PickError("该图标格式（非 PNG / JPG / WEBP / SVG）无法保存，请更换图标。");
+  const sanitized = sanitizeLibraryPayload(payload.body);
+  if ("error" in sanitized) {
+    throw new PickError(sanitized.error);
   }
 
-  // 文件名里的摘要取自图片内容，内容变了文件名就变
-  const digest = createHash("sha256").update(payload.body).digest("hex").slice(0, 16);
-  const extension = STORABLE[contentType]!;
+  const spec = {
+    type: iconType,
+    set: setName,
+    name: name.trim(),
+    color: normalizedColor,
+    ext: sanitized.ext,
+  };
 
-  try {
-    const filename = saveUpload(
-      payload.body,
-      contentType,
-      `${readableName(library, name, color)}_${digest}.${extension}`,
-    );
-    return { filename };
-  } catch (error) {
-    if (error instanceof UploadError) throw new PickError(error.message);
-    throw error;
-  }
+  writeStoredLibraryIcon(spec, sanitized.body, sanitized.contentType, sanitized.ext);
+
+  const iconValue = encodeLibraryIconValue(spec);
+  return { iconType, iconValue, ext: sanitized.ext };
 }

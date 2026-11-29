@@ -8,6 +8,12 @@ export function itemFaviconSrc(itemId: number, version?: string | null): string 
   return `/api/icons/favicon?item=${itemId}${stamp ? `&v=${encodeURIComponent(stamp)}` : ""}`;
 }
 
+/** 结构化图标库条目的渲染地址，`v` 用于在编辑更换图标后失效浏览器缓存 */
+export function itemLibraryIconSrc(itemId: number, version?: string | null): string {
+  const stamp = version?.trim();
+  return `/api/icons/library/item?item=${itemId}${stamp ? `&v=${encodeURIComponent(stamp)}` : ""}`;
+}
+
 /** `source` 有值时只看那个方案给的那张 */
 export function previewFaviconSrc(url: string, source?: IconSourceId | null): string {
   const base = `/api/icons/resolve?url=${encodeURIComponent(url)}`;

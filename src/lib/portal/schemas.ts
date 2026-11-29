@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { iconFitSchema } from "@/lib/icons/fit";
+import { isLibraryIconType, parseLibraryIconValue } from "@/lib/icons/library-spec";
 import { layoutSchema } from "@/lib/settings/homepage";
 import { normalizeUrl, parseHttpUrl } from "@/lib/utils/url";
 
@@ -11,6 +12,7 @@ export const iconTypeValues = [
   "lucide",
   "simple-icons",
   "iconify",
+  "icon-set",
   "upload",
   "none",
 ] as const;
@@ -74,6 +76,18 @@ export const tagRenameSchema = z.object({
 
 export type CategoryInput = z.infer<typeof categoryInputSchema>;
 export type ItemInput = z.infer<typeof itemInputSchema>;
+
+/** 校验条目图标类型与图标值是否匹配，防止构造畸形结构化参数 */
+export function validateItemIconSpec(
+  iconType: (typeof iconTypeValues)[number] | undefined,
+  iconValue: string | null | undefined,
+): string | null {
+  if (!iconType || !isLibraryIconType(iconType)) return null;
+  if (!parseLibraryIconValue(iconType, iconValue)) {
+    return "图标库参数格式不合法：请重新选择图标。";
+  }
+  return null;
+}
 
 /** 标签按大小写不敏感去重，去掉 # 前缀 */
 export function normalizeTagNames(names: string[]): string[] {
