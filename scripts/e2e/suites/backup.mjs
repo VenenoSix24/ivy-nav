@@ -73,7 +73,7 @@ assert(
   "导出为附件下载",
   (exported.headers.get("content-disposition") ?? "").includes("attachment"),
 );
-assert("导出带格式标记", document.format === "ivy-nav" && document.version === 1);
+assert("导出带格式标记", document.format === "ivy-nav" && document.version === 2);
 assert("导出含分类", document.categories.length === 7, `${document.categories.length} 个`);
 assert("导出含条目", document.items.length === 15, `${document.items.length} 条`);
 assert(
@@ -123,7 +123,7 @@ assert("导入不影响登录", (await call("/api/auth/session")).json.authentic
 
 const badUrl = JSON.stringify({
   format: "ivy-nav",
-  version: 1,
+  version: 2,
   categories: [],
   items: [{ title: "x", url: "javascript:alert(1)" }],
 });

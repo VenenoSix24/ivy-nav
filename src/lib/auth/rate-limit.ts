@@ -58,6 +58,12 @@ export const loginGlobalLimiter = new AttemptLimiter(
   Number(process.env.LOGIN_ATTEMPT_WINDOW_MS ?? 15 * 60 * 1000),
 );
 
+/** 备份导入、恢复等高危写接口频率限制 */
+export const backupMutationLimiter = new AttemptLimiter(
+  Number(process.env.BACKUP_MUTATION_LIMIT ?? 20),
+  Number(process.env.BACKUP_MUTATION_WINDOW_MS ?? 10 * 60 * 1000),
+);
+
 export const LOGIN_GLOBAL_KEY = "global";
 
 /** 登录闸门要看的三件事 */

@@ -1,11 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
+  CheckCircle2,
   DatabaseBackup,
   Download,
   HardDriveDownload,
+  HardDriveUpload,
   Loader2,
+  RefreshCw,
   RotateCcw,
   Upload,
 } from "lucide-react";
@@ -24,34 +29,105 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "cn";
 
+const MAX_JSON_BYTES = 10 * 1024 * 1024;
+const MAX_DB_BYTES = 50 * 1024 * 1024;
+
 interface Snapshot {
   name: string;
   size: number;
   createdAt: string;
 }
 
+interface PreviewSummary {
+  exportedAt: string | null;
+  categories: number;
+  items: number;
+  tags: number;
+  iconSets: number;
+}
+
+interface IconSyncFailure {
+  itemId: number;
+  title: string;
+  iconType: string;
+  reason: string;
+}
+
+interface IconSyncState {
+  jobId: string | null;
+  status: "idle" | "running" | "completed";
+  total: number;
+  completed: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  currentTitle: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  failures: IconSyncFailure[];
+}
+
+type PendingUpload =
+  | { kind: "json"; fileName: string; text: string; summary: PreviewSummary }
+  | { kind: "database"; fileName: string; file: File; summary: PreviewSummary };
+
 export function DataSettings() {
+  const router = useRouter();
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [pendingImport, setPendingImport] = useState<string | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null);
   const [pendingRestore, setPendingRestore] = useState<Snapshot | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [syncState, setSyncState] = useState<IconSyncState | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+
+  const jsonInput = useRef<HTMLInputElement>(null);
+  const dbInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const response = await fetch("/api/backup/list").catch(() => null);
-      const payload: unknown = response ? await response.json().catch(() => null) : null;
+      const [listRes, syncRes] = await Promise.all([
+        fetch("/api/backup/list").catch(() => null),
+        fetch("/api/backup/icon-sync").catch(() => null),
+      ]);
+      const listPayload: unknown = listRes ? await listRes.json().catch(() => null) : null;
+      const syncPayload: unknown = syncRes ? await syncRes.json().catch(() => null) : null;
       if (cancelled) return;
-      setSnapshots(readSnapshots(payload));
+      setSnapshots(readSnapshots(listPayload));
+      const initialSync = readSyncState(syncPayload);
+      if (initialSync) setSyncState(initialSync);
       setLoading(false);
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  /** 后台图标补全进行中时定期拉取进度 */
+  useEffect(() => {
+    if (syncState?.status !== "running") return;
+
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      const response = await fetch("/api/backup/icon-sync").catch(() => null);
+      const payload: unknown = response ? await response.json().catch(() => null) : null;
+      if (cancelled) return;
+      const next = readSyncState(payload);
+      if (!next) return;
+      setSyncState(next);
+      if (next.status !== "running") {
+        router.refresh();
+      }
+    }, 800);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [syncState?.status, router]);
 
   async function createBackup() {
     setBusy(true);
@@ -68,13 +144,84 @@ export function DataSettings() {
     toast.success("已创建数据库备份");
   }
 
-  async function importDocument(text: string) {
-    setImporting(true);
-    const response = await fetch("/api/backup/import", {
+  async function previewJsonFile(file: File) {
+    if (file.size === 0) {
+      toast.error("文件是空的：请重新选择备份文件。");
+      return;
+    }
+    if (file.size > MAX_JSON_BYTES) {
+      toast.error("导入文件超过 10 MB 上限：请确认文件来源。");
+      return;
+    }
+
+    setPreviewing(true);
+    const text = await file.text();
+    const response = await fetch("/api/backup/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: text,
     }).catch(() => null);
+    const payload: unknown = response ? await response.json().catch(() => null) : null;
+    setPreviewing(false);
+
+    const summary = readPreviewSummary(payload);
+    if (!response?.ok || !summary) {
+      toast.error(readError(payload) ?? "文件校验失败：请确认文件来自本项目导出。");
+      return;
+    }
+
+    setPendingUpload({ kind: "json", fileName: file.name, text, summary });
+  }
+
+  async function previewDbFile(file: File) {
+    if (file.size === 0) {
+      toast.error("文件是空的：请重新选择数据库文件。");
+      return;
+    }
+    if (file.size > MAX_DB_BYTES) {
+      toast.error("数据库文件超过 50 MB 上限：请确认文件来源。");
+      return;
+    }
+
+    setPreviewing(true);
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch("/api/backup/preview", {
+      method: "POST",
+      body: form,
+    }).catch(() => null);
+    const payload: unknown = response ? await response.json().catch(() => null) : null;
+    setPreviewing(false);
+
+    const summary = readPreviewSummary(payload);
+    if (!response?.ok || !summary) {
+      toast.error(readError(payload) ?? "数据库校验失败：请确认上传的是本项目的 .db 备份。");
+      return;
+    }
+
+    setPendingUpload({ kind: "database", fileName: file.name, file, summary });
+  }
+
+  async function confirmPendingUpload(upload: PendingUpload) {
+    setImporting(true);
+    let response: Response | null = null;
+
+    if (upload.kind === "json") {
+      response = await fetch("/api/backup/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: upload.text,
+      }).catch(() => null);
+    } else {
+      const form = new FormData();
+      form.append("file", upload.file);
+      form.append("confirm", "true");
+      response = await fetch("/api/backup/upload-restore", {
+        method: "POST",
+        body: form,
+      }).catch(() => null);
+    }
+
     const payload: unknown = response ? await response.json().catch(() => null) : null;
     setImporting(false);
 
@@ -83,9 +230,19 @@ export function DataSettings() {
       return;
     }
 
-    const summary = (payload as { imported?: { categories: number; items: number } }).imported;
-    toast.success(`导入完成：${summary?.categories ?? 0} 个分类、${summary?.items ?? 0} 个条目`);
-    window.location.reload();
+    const summary =
+      upload.kind === "json"
+        ? (payload as { imported?: { categories: number; items: number } }).imported
+        : (payload as { restored?: { categories: number; items: number } }).restored;
+    const sync = readSyncState(payload);
+    if (sync) setSyncState(sync);
+
+    toast.success(
+      `${upload.kind === "json" ? "导入" : "恢复"}完成：${summary?.categories ?? 0} 个分类、${summary?.items ?? 0} 个条目${
+        sync?.status === "running" ? "，正在后台补全图标" : ""
+      }`,
+    );
+    router.refresh();
   }
 
   async function restore(snapshot: Snapshot) {
@@ -104,9 +261,47 @@ export function DataSettings() {
     }
 
     const restored = (payload as { restored?: { categories: number; items: number } }).restored;
-    toast.success(`已恢复：${restored?.categories ?? 0} 个分类、${restored?.items ?? 0} 个条目`);
-    window.location.reload();
+    const sync = readSyncState(payload);
+    if (sync) setSyncState(sync);
+
+    toast.success(
+      `已恢复：${restored?.categories ?? 0} 个分类、${restored?.items ?? 0} 个条目${
+        sync?.status === "running" ? "，正在后台补全图标" : ""
+      }`,
+    );
+    router.refresh();
   }
+
+  async function triggerSync(onlyFailed: boolean) {
+    setSyncBusy(true);
+    const response = await fetch("/api/backup/icon-sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ onlyFailed }),
+    }).catch(() => null);
+    const payload: unknown = response ? await response.json().catch(() => null) : null;
+    setSyncBusy(false);
+
+    if (!response?.ok) {
+      toast.error(readError(payload) ?? "启动图标补全失败：请稍后重试。");
+      return;
+    }
+
+    const next = readSyncState(payload);
+    if (next) setSyncState(next);
+    if (next?.status === "completed") {
+      toast.success(
+        next.total === 0
+          ? "没有需要补全的图标"
+          : `图标检查完成：已缓存 ${next.skipped}，新拉取 ${next.succeeded}，失败 ${next.failed}`,
+      );
+    }
+  }
+
+  const syncPercent =
+    syncState && syncState.total > 0
+      ? Math.min(100, Math.round((syncState.completed / syncState.total) * 100))
+      : 0;
 
   return (
     <>
@@ -125,59 +320,191 @@ export function DataSettings() {
               </a>
 
               <input
-                ref={fileInput}
+                ref={jsonInput}
                 type="file"
                 accept="application/json,.json"
                 className="hidden"
                 onChange={async (event) => {
                   const file = event.target.files?.[0];
-                  if (fileInput.current) fileInput.current.value = "";
+                  if (jsonInput.current) jsonInput.current.value = "";
                   if (!file) return;
-                  setPendingImport(await file.text());
+                  void previewJsonFile(file);
                 }}
               />
               <Button
                 variant="outline"
-                disabled={importing}
-                onClick={() => fileInput.current?.click()}
+                disabled={importing || previewing}
+                onClick={() => jsonInput.current?.click()}
                 className="h-9 rounded-xl px-4 text-[13px]"
               >
-                {importing ? (
+                {importing || previewing ? (
                   <Loader2 className="size-3.5 animate-spin" />
                 ) : (
                   <Upload className="size-3.5" />
                 )}
-                {importing ? "导入中…" : "导入 JSON"}
+                {previewing ? "校验中…" : importing ? "导入中…" : "导入 JSON"}
               </Button>
             </div>
             <p className="text-muted-foreground mt-2 text-[12px] leading-relaxed">
-              导入会用文件里的内容替换现有分类、条目与标签；管理员账号与登录状态不受影响。
+              导入会用文件里的内容替换现有分类、条目、标签与自建图标集；管理员账号与登录状态不受影响，图标库图标将在后台自动限流补全。
             </p>
           </div>
 
           <div className="border-border border-t pt-5">
-            <div className="mb-2 flex items-center justify-between gap-3">
-              <p className="text-[13px] font-medium">数据库备份</p>
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => void createBackup()}
-                className="h-8 rounded-full px-3 text-[12px]"
-              >
-                {busy ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <DatabaseBackup className="size-3.5" />
-                )}
-                立即备份
-              </Button>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[13px] font-medium">图标后台补全状态</p>
+              <div className="flex items-center gap-2">
+                {syncState && syncState.failures.length > 0 && syncState.status !== "running" ? (
+                  <Button
+                    variant="outline"
+                    disabled={syncBusy}
+                    onClick={() => void triggerSync(true)}
+                    className="h-8 rounded-full px-3 text-[12px]"
+                  >
+                    <RefreshCw className={cn("size-3.5", syncBusy && "animate-spin")} />
+                    重试失败项 ({syncState.failures.length})
+                  </Button>
+                ) : null}
+                <Button
+                  variant="outline"
+                  disabled={syncBusy || syncState?.status === "running"}
+                  onClick={() => void triggerSync(false)}
+                  className="h-8 rounded-full px-3 text-[12px]"
+                >
+                  {syncState?.status === "running" || syncBusy ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="size-3.5" />
+                  )}
+                  {syncState?.status === "running" ? "补全中…" : "检查并补全图标"}
+                </Button>
+              </div>
+            </div>
+
+            {!syncState || syncState.status === "idle" ? (
+              <p className="text-muted-foreground text-[12px]">
+                导入 JSON 或恢复数据库后，需要从外网拉取的图标库与站点图标会在这里展示后台补全进度。
+              </p>
+            ) : (
+              <div className="border-border bg-secondary/40 space-y-2.5 rounded-xl border p-3">
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    {syncState.status === "running" ? (
+                      <>
+                        <Loader2 className="text-primary size-3.5 animate-spin" />
+                        正在后台补全图标
+                        {syncState.currentTitle ? `：${syncState.currentTitle}` : ""}
+                      </>
+                    ) : syncState.failed > 0 ? (
+                      <>
+                        <AlertCircle className="text-destructive size-3.5" />
+                        补全完成（部分条目未成功）
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="text-primary size-3.5" />
+                        图标已全部补全就绪
+                      </>
+                    )}
+                  </span>
+                  <span className="text-muted-foreground shrink-0 tabular-nums">
+                    {syncState.completed} / {syncState.total}（{syncPercent}%）
+                  </span>
+                </div>
+
+                <div
+                  role="progressbar"
+                  aria-valuenow={syncPercent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="bg-secondary h-2 w-full overflow-hidden rounded-full"
+                >
+                  <div
+                    className={cn(
+                      "h-full rounded-full transition-[width] duration-300",
+                      syncState.failed > 0 && syncState.status === "completed"
+                        ? "bg-amber-500"
+                        : "bg-primary",
+                    )}
+                    style={{ width: `${syncPercent}%` }}
+                  />
+                </div>
+
+                <p className="text-muted-foreground text-[11px] tabular-nums">
+                  新拉取 {syncState.succeeded} · 已有缓存 {syncState.skipped} · 失败{" "}
+                  {syncState.failed}
+                </p>
+
+                {syncState.failures.length > 0 ? (
+                  <ul className="border-border divide-border bg-background/60 max-h-36 divide-y overflow-y-auto rounded-lg border px-2.5">
+                    {syncState.failures.map((entry) => (
+                      <li
+                        key={`${entry.itemId}-${entry.iconType}`}
+                        className="flex items-center justify-between gap-3 py-1.5 text-[11px]"
+                      >
+                        <span className="truncate font-medium">{entry.title}</span>
+                        <span className="text-destructive max-w-[60%] shrink-0 truncate">
+                          {entry.reason}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            )}
+          </div>
+
+          <div className="border-border border-t pt-5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[13px] font-medium">数据库备份与上传恢复</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={dbInput}
+                  type="file"
+                  accept=".db,application/x-sqlite3,application/octet-stream"
+                  className="hidden"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    if (dbInput.current) dbInput.current.value = "";
+                    if (!file) return;
+                    void previewDbFile(file);
+                  }}
+                />
+                <Button
+                  variant="outline"
+                  disabled={busy || importing || previewing}
+                  onClick={() => dbInput.current?.click()}
+                  className="h-8 rounded-full px-3 text-[12px]"
+                >
+                  {previewing || importing ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <HardDriveUpload className="size-3.5" />
+                  )}
+                  上传 .db 恢复
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void createBackup()}
+                  className="h-8 rounded-full px-3 text-[12px]"
+                >
+                  {busy ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <DatabaseBackup className="size-3.5" />
+                  )}
+                  立即备份
+                </Button>
+              </div>
             </div>
 
             {loading ? (
               <p className="text-muted-foreground text-[12px]">读取中…</p>
             ) : snapshots.length === 0 ? (
               <p className="text-muted-foreground text-[12px]">
-                还没有备份：点「立即备份」会生成一份放到备份目录。
+                还没有备份：点「立即备份」会生成一份放到备份目录，也可直接上传本项目的 .db
+                文件恢复内容。
               </p>
             ) : (
               <ul className="divide-border divide-y">
@@ -218,36 +545,50 @@ export function DataSettings() {
             )}
 
             <p className="text-muted-foreground mt-3 text-[12px] leading-relaxed">
-              备份是数据库文件的完整副本，里面也包含管理员密码的哈希值，请存放在安全的位置。
+              下载的 .db 备份是数据库完整副本，内含管理员密码哈希，请妥善保管；上传 .db
+              恢复时仅校验并还原分类、条目、标签、设置与自建图标集，不会覆盖当前服务器的管理员账号与登录状态。
             </p>
           </div>
         </div>
       </SettingsSection>
 
       <AlertDialog
-        open={pendingImport !== null}
+        open={pendingUpload !== null}
         onOpenChange={(open) => {
-          if (!open) setPendingImport(null);
+          if (!open) setPendingUpload(null);
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>用这个文件替换现有内容？</AlertDialogTitle>
+            <AlertDialogTitle>
+              {pendingUpload?.kind === "database"
+                ? `用数据库文件「${pendingUpload.fileName}」恢复内容？`
+                : `用「${pendingUpload?.fileName ?? "备份文件"}」替换现有内容？`}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              现有的分类、条目与标签会被文件里的内容整体替换，无法撤销。 建议先导出一份当前的 JSON
-              或做一次数据库备份。
+              {pendingUpload ? (
+                <>
+                  已通过格式与安全校验：包含 {pendingUpload.summary.categories} 个分类、
+                  {pendingUpload.summary.items} 个条目、{pendingUpload.summary.tags} 个标签、
+                  {pendingUpload.summary.iconSets} 个自建图标集
+                  {pendingUpload.summary.exportedAt
+                    ? `（时间：${formatDateTime(pendingUpload.summary.exportedAt)}）`
+                    : ""}
+                  。确认后将整体替换当前内容且无法撤销，管理员账号与登录状态不受影响。
+                </>
+              ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                const text = pendingImport;
-                setPendingImport(null);
-                if (text) void importDocument(text);
+                const upload = pendingUpload;
+                setPendingUpload(null);
+                if (upload) void confirmPendingUpload(upload);
               }}
             >
-              确认导入
+              {pendingUpload?.kind === "database" ? "确认恢复" : "确认导入"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -296,6 +637,67 @@ function readSnapshots(payload: unknown): Snapshot[] {
       typeof (entry as Snapshot).size === "number" &&
       typeof (entry as Snapshot).createdAt === "string",
   );
+}
+
+function readPreviewSummary(payload: unknown): PreviewSummary | null {
+  if (!payload || typeof payload !== "object") return null;
+  const { summary } = payload as { summary?: unknown };
+  if (!summary || typeof summary !== "object") return null;
+  const candidate = summary as Partial<PreviewSummary>;
+  if (
+    typeof candidate.categories !== "number" ||
+    typeof candidate.items !== "number" ||
+    typeof candidate.tags !== "number" ||
+    typeof candidate.iconSets !== "number"
+  ) {
+    return null;
+  }
+  return {
+    exportedAt: typeof candidate.exportedAt === "string" ? candidate.exportedAt : null,
+    categories: candidate.categories,
+    items: candidate.items,
+    tags: candidate.tags,
+    iconSets: candidate.iconSets,
+  };
+}
+
+function readSyncState(payload: unknown): IconSyncState | null {
+  if (!payload || typeof payload !== "object") return null;
+  const { sync } = payload as { sync?: unknown };
+  if (!sync || typeof sync !== "object") return null;
+  const candidate = sync as Partial<IconSyncState>;
+  if (
+    (candidate.status !== "idle" &&
+      candidate.status !== "running" &&
+      candidate.status !== "completed") ||
+    typeof candidate.total !== "number" ||
+    typeof candidate.completed !== "number"
+  ) {
+    return null;
+  }
+  return {
+    jobId: typeof candidate.jobId === "string" ? candidate.jobId : null,
+    status: candidate.status,
+    total: candidate.total,
+    completed: candidate.completed,
+    succeeded: typeof candidate.succeeded === "number" ? candidate.succeeded : 0,
+    skipped: typeof candidate.skipped === "number" ? candidate.skipped : 0,
+    failed: typeof candidate.failed === "number" ? candidate.failed : 0,
+    currentTitle: typeof candidate.currentTitle === "string" ? candidate.currentTitle : null,
+    startedAt: typeof candidate.startedAt === "string" ? candidate.startedAt : null,
+    finishedAt: typeof candidate.finishedAt === "string" ? candidate.finishedAt : null,
+    failures: Array.isArray(candidate.failures)
+      ? candidate.failures.filter(
+          (entry): entry is IconSyncFailure =>
+            Boolean(entry) &&
+            typeof entry === "object" &&
+            typeof (entry as IconSyncFailure).itemId === "number" &&
+            typeof (entry as IconSyncFailure).title === "string" &&
+            typeof (entry as IconSyncFailure).iconType === "string" &&
+            typeof (entry as IconSyncFailure).reason === "string",
+        )
+      : [],
+  };
 }
 
 function readError(payload: unknown): string | null {
