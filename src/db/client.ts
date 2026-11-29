@@ -1,5 +1,5 @@
-import fs from "node:fs";
 import path from "node:path";
+
 import Database from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
@@ -7,8 +7,17 @@ import * as schema from "./schema";
 
 export type Db = BetterSQLite3Database<typeof schema>;
 
+
 export function resolveDatabasePath(): string {
-  return process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "portal.db");
+  // 在生产环境（如 AWS Lambda）中，/var/task 是只读的，默认写入目录会导致 ENOENT 错误。
+  // 优先使用环境变量 DATABASE_PATH 指定的路径；如果未设置，则使用系统临时目录（/tmp）创建
+  // 一个可写的子目录，确保在所有运行环境下均能创建所需的 data 目录。
+  if (process.env.DATABASE_PATH) {
+    return process.env.DATABASE_PATH;
+  }
+  // 将数据库文件放在可写的临时目录下，避免写入只读文件系统
+  const dataDir = path.join(os.tmpdir(), "ivy-nav", "data");
+  return path.join(dataDir, "portal.db");
 }
 
 export function resolveMigrationsPath(): string {
