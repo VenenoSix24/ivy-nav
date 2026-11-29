@@ -13,8 +13,15 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { emojiCatalog, searchEmoji } from "@/lib/icons/emoji";
+import {
+  isLibraryIconType,
+  isSvgIconSpec,
+  parseLibraryIconValue,
+  type LibraryIconType,
+} from "@/lib/icons/library-spec";
 import type { IconHit } from "@/lib/icons/library/types";
 import { isLibraryPick, libraryFromPrelude, preludeOf, seedQuery } from "@/lib/icons/search-seed";
+import type { IconType } from "@/db/schema";
 import {
   iconSource,
   isIconSourceId,
@@ -62,7 +69,7 @@ const LUCIDE = "lucide";
 /** 打开时停在用户上次用的那一档页签。 */
 function initialTab(spec: IconSpec): TabId {
   if (spec.type === "emoji") return "emoji";
-  if (spec.type === "lucide") return "library";
+  if (spec.type === "lucide" || isLibraryIconType(spec.type)) return "library";
   if (spec.type === "upload") return isLibraryPick(spec.value) ? "library" : "upload";
   return "favicon";
 }
@@ -84,7 +91,12 @@ export function IconPicker({
   const [library, setLibrary] = useState("");
   /** 用户在搜索框里打过的关键词；没打过则按标题或域名现算 */
   const [typedQuery, setTypedQuery] = useState<string | null>(null);
-  const query = typedQuery ?? seedQuery(title, url);
+  const parsedExistingLibrary = isLibraryIconType(spec.type)
+    ? parseLibraryIconValue(spec.type, spec.value)
+    : null;
+  const fallbackSeed = seedQuery(title, url);
+  const query =
+    typedQuery ?? (fallbackSeed || (parsedExistingLibrary?.name.split(":").pop() ?? ""));
   const [results, setResults] = useState<SearchState | null>(null);
   const [searching, setSearching] = useState(false);
   /** 按库记各自选的颜色 */
@@ -138,10 +150,23 @@ export function IconPicker({
         const list = readLibraries(payload);
         if (cancelled || list.length === 0) return;
         setLibraries(list);
-        const preset = libraryFromPrelude(
-          spec.type === "upload" ? spec.value : null,
-          list.map((entry) => entry.id),
-        );
+        const parsedSpec = isLibraryIconType(spec.type)
+          ? parseLibraryIconValue(spec.type, spec.value)
+          : null;
+        const preset = parsedSpec
+          ? parsedSpec.type === "icon-set"
+            ? (list.find((entry) => entry.removable && entry.label === parsedSpec.set)?.id ?? null)
+            : parsedSpec.type
+          : libraryFromPrelude(
+              spec.type === "upload" ? spec.value : null,
+              list.map((entry) => entry.id),
+            );
+        if (parsedSpec?.color && preset) {
+          setColorPicks((previous) => ({
+            ...previous,
+            [preset]: { kind: "hex", hex: parsedSpec.color! },
+          }));
+        }
         setLibrary((current) => current || preset || list[0]!.id || LUCIDE);
       } catch {
         // 拿不到列表就只用 Lucide 那一档
@@ -273,13 +298,18 @@ export function IconPicker({
         return;
       }
 
-      const filename = (payload as { filename?: unknown } | null)?.filename;
-      if (typeof filename !== "string") {
+      const iconType = (payload as { iconType?: unknown } | null)?.iconType;
+      const iconValue = (payload as { iconValue?: unknown } | null)?.iconValue;
+      if (
+        typeof iconType !== "string" ||
+        !isLibraryIconType(iconType as IconType) ||
+        typeof iconValue !== "string"
+      ) {
         toast.error("选用结果不完整：请重试。");
         return;
       }
 
-      onChange({ ...spec, type: "upload", value: filename });
+      onChange({ ...spec, type: iconType as LibraryIconType, value: iconValue });
       toast.success(`已选用「${hit.title}」`);
     } catch {
       toast.error("无法连接服务器：请检查网络后重试。");
@@ -395,8 +425,8 @@ export function IconPicker({
 
   const plate = usesPlate(spec);
   const mono = spec.mono === true;
-  const canMono = spec.type === "upload" && Boolean(spec.value?.endsWith(".svg"));
-  const canFit = spec.type === "upload" || spec.type === "favicon";
+  const canMono = isSvgIconSpec(spec);
+  const canFit = spec.type === "upload" || spec.type === "favicon" || isLibraryIconType(spec.type);
   const fit = spec.fit ?? DEFAULT_ICON_FIT;
 
   const builtIns = libraries.filter((entry) => !entry.removable);
@@ -421,6 +451,16 @@ export function IconPicker({
     fetchState === "ok" && url.trim()
       ? previewFaviconSrc(url, spec.type === "favicon" ? normalizeFavicon(spec.value) : null)
       : "";
+  const previewLibraryId = parsedExistingLibrary
+    ? parsedExistingLibrary.type === "icon-set"
+      ? (libraries.find((entry) => entry.removable && entry.label === parsedExistingLibrary.set)
+          ?.id ?? "")
+      : parsedExistingLibrary.type
+    : "";
+  const previewLibrarySrc =
+    parsedExistingLibrary && previewLibraryId
+      ? libraryIconSrc(previewLibraryId, parsedExistingLibrary.name, parsedExistingLibrary.color)
+      : "";
 
   return (
     <div className="border-border rounded-xl border p-3">
@@ -434,7 +474,12 @@ export function IconPicker({
             plate && fit === "contain" && "border-hairline border",
           )}
         >
-          <IconGlyph spec={spec} title={title || "?"} faviconSrc={previewSrc} />
+          <IconGlyph
+            spec={spec}
+            title={title || "?"}
+            faviconSrc={previewSrc}
+            librarySrc={previewLibrarySrc}
+          />
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium">图标</p>
@@ -727,39 +772,48 @@ export function IconPicker({
           ) : (
             <>
               <div className="no-scrollbar mt-3 grid max-h-52 grid-cols-6 gap-1 overflow-y-auto">
-                {(shownHits ?? []).map((hit) => (
-                  <button
-                    key={hit.name}
-                    type="button"
-                    title={[
-                      hit.title,
-                      hit.note,
-                      hit.guidelines ? `品牌规范：${hit.guidelines}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join("｜")}
-                    disabled={picking !== null}
-                    onClick={() => void pickHit(hit)}
-                    className="hover:bg-secondary focus-visible:outline-ring flex min-w-0 flex-col items-center gap-1 rounded-lg p-1 transition-colors focus-visible:outline-2 disabled:opacity-60"
-                  >
-                    <span className="grid size-9 place-items-center">
-                      {picking === hit.name ? (
-                        <Loader2 className="text-muted-foreground size-4 animate-spin" />
-                      ) : (
-                        <img
-                          src={libraryIconSrc(library, hit.name, hitColor(hit))}
-                          alt=""
-                          loading="lazy"
-                          decoding="async"
-                          className="size-6 object-contain"
-                        />
+                {(shownHits ?? []).map((hit) => {
+                  const active =
+                    parsedExistingLibrary !== null &&
+                    library === previewLibraryId &&
+                    parsedExistingLibrary.name === hit.name;
+                  return (
+                    <button
+                      key={hit.name}
+                      type="button"
+                      title={[
+                        hit.title,
+                        hit.note,
+                        hit.guidelines ? `品牌规范：${hit.guidelines}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join("｜")}
+                      disabled={picking !== null}
+                      onClick={() => void pickHit(hit)}
+                      className={cn(
+                        "focus-visible:outline-ring flex min-w-0 flex-col items-center gap-1 rounded-lg p-1 transition-colors focus-visible:outline-2 disabled:opacity-60",
+                        active ? "bg-accent ring-primary/50 ring-1" : "hover:bg-secondary",
                       )}
-                    </span>
-                    <span className="text-muted-foreground w-full truncate text-[10px]">
-                      {hit.title}
-                    </span>
-                  </button>
-                ))}
+                    >
+                      <span className="grid size-9 place-items-center">
+                        {picking === hit.name ? (
+                          <Loader2 className="text-muted-foreground size-4 animate-spin" />
+                        ) : (
+                          <img
+                            src={libraryIconSrc(library, hit.name, hitColor(hit))}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="size-6 object-contain"
+                          />
+                        )}
+                      </span>
+                      <span className="text-muted-foreground w-full truncate text-[10px]">
+                        {hit.title}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
               <div className="mt-2 flex items-center gap-2">
                 <span
@@ -975,6 +1029,18 @@ function describe(spec: IconSpec): string {
       return `Emoji ${spec.value ?? ""}`;
     case "lucide":
       return `Lucide：${spec.value ?? ""}`;
+    case "simple-icons": {
+      const parsed = parseLibraryIconValue("simple-icons", spec.value);
+      return parsed ? `Simple Icons：${parsed.name}` : "Simple Icons 图标";
+    }
+    case "iconify": {
+      const parsed = parseLibraryIconValue("iconify", spec.value);
+      return parsed ? `Iconify：${parsed.name}` : "Iconify 图标";
+    }
+    case "icon-set": {
+      const parsed = parseLibraryIconValue("icon-set", spec.value);
+      return parsed ? `${parsed.set}：${parsed.name}` : "自建图标集";
+    }
     case "upload":
       return describeUpload(spec.value);
     case "none":

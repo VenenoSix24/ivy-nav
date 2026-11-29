@@ -4,7 +4,7 @@ import { PickError, pickLibraryIcon } from "@/lib/icons/library/pick";
 
 export const dynamic = "force-dynamic";
 
-/** 挑中一张：下载到本地上传目录，条目之后按上传图标渲染。 */
+/** 挑中一张图标库图标：拉取校验并缓存后，返回结构化来源信息供条目保存。 */
 export async function POST(request: Request) {
   return withAdmin(async () => {
     const body = (await readJson(request)) as {

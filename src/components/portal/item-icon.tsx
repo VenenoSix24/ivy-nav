@@ -3,7 +3,8 @@
 import { cn } from "cn";
 import { IconGlyph, iconBox, usesPlate, type IconSpec } from "@/components/icons/icon-glyph";
 import { DEFAULT_ICON_FIT } from "@/lib/icons/fit";
-import { itemFaviconSrc } from "@/lib/icons/urls";
+import { isLibraryIconType } from "@/lib/icons/library-spec";
+import { itemFaviconSrc, itemLibraryIconSrc } from "@/lib/icons/urls";
 
 interface ItemIconProps {
   spec: IconSpec;
@@ -33,6 +34,7 @@ export function ItemIcon({ spec, title, itemId, className, glyphClassName }: Ite
         spec={spec}
         title={title}
         faviconSrc={itemFaviconSrc(itemId, spec.type === "favicon" ? spec.value : null)}
+        librarySrc={isLibraryIconType(spec.type) ? itemLibraryIconSrc(itemId, spec.value) : ""}
         className={glyphClassName}
       />
     </span>

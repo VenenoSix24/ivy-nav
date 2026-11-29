@@ -3,6 +3,7 @@ import { getDb } from "@/db/client";
 import { iconSets, type IconSet } from "@/db/schema";
 import { readCache, writeCache, type CachedBinary } from "@/lib/icons/cache";
 import { fetchWithTimeout, readText } from "@/lib/net/fetch";
+import { runSingleflight, withExternalRateLimit } from "@/lib/net/rate-control";
 import { parseHttpUrl } from "@/lib/utils/url";
 import {
   matchesAll,
@@ -272,30 +273,50 @@ export function setSource(row: IconSet, icons: SetIcon[]): LibrarySource {
       const cached = readCache(CACHE_NAMESPACE, icon.url, ICON_TTL_MS);
       if (cached) return cached;
 
-      const response = await fetchWithTimeout(icon.url, "image/*,*/*;q=0.8", 15_000);
-      if (!response?.ok) return null;
+      return runSingleflight(`icon-set:${icon.url}`, async () => {
+        const again = readCache(CACHE_NAMESPACE, icon.url, ICON_TTL_MS);
+        if (again) return again;
 
-      let body: Buffer;
-      try {
-        body = Buffer.from(await response.arrayBuffer());
-      } catch {
-        return null;
-      }
-      if (body.length === 0 || body.length > 512 * 1024) return null;
+        let hostKey = "icon-set";
+        try {
+          hostKey = new URL(icon.url).hostname;
+        } catch {}
 
-      const contentType = response.headers.get("content-type")?.split(";")[0]?.trim();
-      const payload: CachedBinary = {
-        body,
-        contentType: contentType?.startsWith("image/") ? contentType : "image/png",
-      };
-      writeCache(CACHE_NAMESPACE, icon.url, payload);
-      return payload;
+        const response = await withExternalRateLimit(hostKey, () =>
+          fetchWithTimeout(icon.url, "image/*,*/*;q=0.8", 15_000),
+        );
+        if (!response?.ok) return null;
+
+        let body: Buffer;
+        try {
+          body = Buffer.from(await response.arrayBuffer());
+        } catch {
+          return null;
+        }
+        if (body.length === 0 || body.length > 512 * 1024) return null;
+
+        const contentType = response.headers.get("content-type")?.split(";")[0]?.trim();
+        const payload: CachedBinary = {
+          body,
+          contentType: contentType?.startsWith("image/") ? contentType : "image/png",
+        };
+        writeCache(CACHE_NAMESPACE, icon.url, payload);
+        return payload;
+      });
     },
   };
 }
 
 export function iconSetSourceById(id: number): LibrarySource | null {
   const row = findIconSet(id);
+  if (!row) return null;
+  const meta = metadataOf(row);
+  if (meta.icons.length === 0) return null;
+  return setSource(row, meta.icons);
+}
+
+export function iconSetSourceByName(name: string): LibrarySource | null {
+  const row = findIconSetByName(name);
   if (!row) return null;
   const meta = metadataOf(row);
   if (meta.icons.length === 0) return null;

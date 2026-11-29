@@ -1,5 +1,6 @@
 import { readCache, writeCache, type CachedBinary } from "@/lib/icons/cache";
 import { fetchWithTimeout, readText } from "@/lib/net/fetch";
+import { runSingleflight, withExternalRateLimit } from "@/lib/net/rate-control";
 import {
   SEARCH_LIMIT,
   type IconHit,
@@ -108,22 +109,29 @@ async function fetchIcon(name: string, color: string | null): Promise<CachedBina
   const cached = readCache(CACHE_NAMESPACE, key, ICON_TTL_MS);
   if (cached) return cached;
 
-  const [prefix, icon] = name.split(":", 2) as [string, string];
-  const url = `${API}/${prefix}/${icon}.svg${color ? `?color=${encodeURIComponent(color)}` : ""}`;
-  const response = await fetchWithTimeout(url, "image/svg+xml,*/*;q=0.8");
-  if (!response?.ok) return null;
+  return runSingleflight(`iconify:${key}`, async () => {
+    const again = readCache(CACHE_NAMESPACE, key, ICON_TTL_MS);
+    if (again) return again;
 
-  let body: Buffer;
-  try {
-    body = Buffer.from(await response.arrayBuffer());
-  } catch {
-    return null;
-  }
-  if (body.length === 0 || body.length > 512 * 1024) return null;
+    const [prefix, icon] = name.split(":", 2) as [string, string];
+    const url = `${API}/${prefix}/${icon}.svg${color ? `?color=${encodeURIComponent(color)}` : ""}`;
+    const response = await withExternalRateLimit("api.iconify.design", () =>
+      fetchWithTimeout(url, "image/svg+xml,*/*;q=0.8"),
+    );
+    if (!response?.ok) return null;
 
-  const payload: CachedBinary = { body, contentType: "image/svg+xml" };
-  writeCache(CACHE_NAMESPACE, key, payload);
-  return payload;
+    let body: Buffer;
+    try {
+      body = Buffer.from(await response.arrayBuffer());
+    } catch {
+      return null;
+    }
+    if (body.length === 0 || body.length > 512 * 1024) return null;
+
+    const payload: CachedBinary = { body, contentType: "image/svg+xml" };
+    writeCache(CACHE_NAMESPACE, key, payload);
+    return payload;
+  });
 }
 
 export const iconifySource: LibrarySource = {
