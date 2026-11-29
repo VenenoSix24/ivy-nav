@@ -6,11 +6,24 @@ import { cn } from "cn";
 import { BrandMark } from "@/components/portal/brand-mark";
 import { ThemeToggle } from "@/components/portal/theme-toggle";
 import { useScrolled } from "@/hooks/use-scrolled";
+import type { PaletteId } from "@/lib/settings/appearance";
 import { site } from "@/lib/site";
+
+interface PortalHeaderProps {
+  initialPalette?: PaletteId;
+  siteDefaultPalette?: PaletteId;
+  initialCustomPalette?: boolean;
+  isAdmin?: boolean;
+}
 
 /** 滚动感知的悬浮顶栏：停在顶部时透明，滚动后浮起毛玻璃。
  *  玻璃必须挂在绝对定位的内层：带 backdrop-filter 的 sticky 外壳会让 iOS 底色取样整个失败（WebKit bug 319479）。 */
-export function PortalHeader() {
+export function PortalHeader({
+  initialPalette,
+  siteDefaultPalette,
+  initialCustomPalette,
+  isAdmin,
+}: PortalHeaderProps) {
   const scrolled = useScrolled();
 
   return (
@@ -41,7 +54,12 @@ export function PortalHeader() {
         </Link>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          <ThemeToggle />
+          <ThemeToggle
+            initialPalette={initialPalette}
+            siteDefaultPalette={siteDefaultPalette}
+            initialCustomPalette={initialCustomPalette}
+            isAdmin={isAdmin}
+          />
 
           <Link
             href="/settings"

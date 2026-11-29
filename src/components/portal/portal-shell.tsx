@@ -38,6 +38,7 @@ import {
   type PortalData,
   type PortalItem,
 } from "@/lib/portal/types";
+import { DEFAULT_PALETTE, type PaletteId } from "@/lib/settings/appearance";
 import { DEFAULT_LAYOUT, LAYOUTS, type LayoutId } from "@/lib/settings/homepage";
 import { moveEntry } from "@/lib/utils/sort";
 import { site } from "@/lib/site";
@@ -45,6 +46,10 @@ import { site } from "@/lib/site";
 interface PortalShellProps {
   data: PortalData;
   initialEditMode?: boolean;
+  initialPalette?: PaletteId;
+  siteDefaultPalette?: PaletteId;
+  initialCustomPalette?: boolean;
+  isAdmin?: boolean;
 }
 
 interface EditorState {
@@ -63,7 +68,14 @@ interface Section {
   items: PortalItem[];
 }
 
-export function PortalShell({ data, initialEditMode = false }: PortalShellProps) {
+export function PortalShell({
+  data,
+  initialEditMode = false,
+  initialPalette = DEFAULT_PALETTE,
+  siteDefaultPalette = DEFAULT_PALETTE,
+  initialCustomPalette = false,
+  isAdmin = false,
+}: PortalShellProps) {
   const [portal, setPortal] = useState<PortalData>(data);
   const [editing, setEditing] = useState(initialEditMode);
   const [query, setQuery] = useState("");
@@ -286,7 +298,12 @@ export function PortalShell({ data, initialEditMode = false }: PortalShellProps)
 
   return (
     <>
-      <PortalHeader />
+      <PortalHeader
+        initialPalette={initialPalette}
+        siteDefaultPalette={siteDefaultPalette}
+        initialCustomPalette={initialCustomPalette}
+        isAdmin={isAdmin}
+      />
 
       <main className="relative z-10 mx-auto w-full max-w-[1080px] px-4 pb-10 sm:px-6">
         {editing ? (

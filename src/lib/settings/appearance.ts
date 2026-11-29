@@ -17,10 +17,37 @@ export const DEFAULT_PALETTE: PaletteId = "leaf";
 
 export const PALETTE_SETTING_KEY = "appearance.palette";
 
+/** 浏览器个人配色偏好 Cookie（非敏感 UI 状态，供 SSR 首屏零闪烁读取） */
+export const PALETTE_COOKIE = "ivy_palette";
+
 const paletteIds = PALETTES.map((entry) => entry.id) as [PaletteId, ...PaletteId[]];
 
 export const paletteSchema = z.enum(paletteIds);
 
 export function isPaletteId(value: unknown): value is PaletteId {
   return typeof value === "string" && paletteIds.includes(value as PaletteId);
+}
+
+export function paletteCookie(palette: PaletteId, maxAgeSeconds = 60 * 60 * 24 * 365): string {
+  return `${PALETTE_COOKIE}=${encodeURIComponent(palette)}; path=/; max-age=${maxAgeSeconds}; samesite=lax`;
+}
+
+export function clearPaletteCookie(): string {
+  return `${PALETTE_COOKIE}=; path=/; max-age=0; samesite=lax`;
+}
+
+/** 从 Cookie 字符串中安全解析个人配色偏好 */
+export function parsePaletteFromCookieString(cookieString: string): PaletteId | null {
+  for (const part of cookieString.split(";")) {
+    const [rawName, ...rest] = part.trim().split("=");
+    if (rawName !== PALETTE_COOKIE) continue;
+    const rawValue = rest.join("=");
+    try {
+      const decoded = decodeURIComponent(rawValue);
+      return isPaletteId(decoded) ? decoded : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
