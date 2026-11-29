@@ -7,7 +7,6 @@ import * as schema from "./schema";
 
 export type Db = BetterSQLite3Database<typeof schema>;
 
-
 export function resolveDatabasePath(): string {
   // 在生产环境（如 AWS Lambda）中，/var/task 是只读的，默认写入目录会导致 ENOENT 错误。
   // 优先使用环境变量 DATABASE_PATH 指定的路径；如果未设置，则使用系统临时目录（/tmp）创建
