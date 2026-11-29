@@ -271,6 +271,10 @@ src/
 - 访问统计
 - PWA
 
+## 致谢
+
+感谢 [LINUX DO 社区](https://linux.do/) 。
+
 ## License
 
 MIT License，详见 [LICENSE](./LICENSE)。
