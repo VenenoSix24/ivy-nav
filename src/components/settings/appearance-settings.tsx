@@ -5,9 +5,10 @@ import { Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { cn } from "cn";
+import { PALETTE_CHANGE_EVENT, type PaletteChangeDetail } from "@/components/portal/theme-toggle";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { useMounted } from "@/hooks/use-mounted";
-import { PALETTES, type PaletteId } from "@/lib/settings/appearance";
+import { clearPaletteCookie, PALETTES, type PaletteId } from "@/lib/settings/appearance";
 
 const MODES = [
   { value: "light", label: "浅色", Icon: Sun },
@@ -50,7 +51,15 @@ export function AppearanceSettings({ initialPalette }: AppearanceSettingsProps) 
       return;
     }
 
-    toast.success(`配色已换成「${PALETTES.find((entry) => entry.id === next)?.label}」`);
+    // 站长更新全局默认配色时，清掉本浏览器的个人覆盖 Cookie，确保立刻与全站默认保持一致
+    document.cookie = clearPaletteCookie();
+    window.dispatchEvent(
+      new CustomEvent<PaletteChangeDetail>(PALETTE_CHANGE_EVENT, {
+        detail: { palette: next, siteDefault: next, isCustom: false },
+      }),
+    );
+
+    toast.success(`全站默认配色已换成「${PALETTES.find((entry) => entry.id === next)?.label}」`);
   }
 
   return (
@@ -84,7 +93,10 @@ export function AppearanceSettings({ initialPalette }: AppearanceSettingsProps) 
         </div>
       </SettingsSection>
 
-      <SettingsSection title="配色" description="仅替换强调色与背景光晕，其余不变。">
+      <SettingsSection
+        title="全站默认配色"
+        description="访客未在首页单独选择颜色时默认显示这里设定的配色；仅替换强调色与背景光晕。"
+      >
         <div className="flex flex-wrap gap-2" role="group" aria-label="配色主题">
           {PALETTES.map((entry) => {
             const active = entry.id === palette;

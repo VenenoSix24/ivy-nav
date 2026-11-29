@@ -1,7 +1,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PALETTE, isPaletteId, PALETTES } from "./appearance";
+import {
+  DEFAULT_PALETTE,
+  PALETTES,
+  PALETTE_COOKIE,
+  clearPaletteCookie,
+  isPaletteId,
+  paletteCookie,
+  parsePaletteFromCookieString,
+} from "./appearance";
 
 // 配色的取值写在 CSS 里，这里直接对着文件检查两边不会走散
 const css = readFileSync(join(process.cwd(), "src/app/globals.css"), "utf8");
@@ -122,5 +130,13 @@ describe("配色主题", () => {
     expect(isPaletteId("neon")).toBe(false);
     expect(isPaletteId(null)).toBe(false);
     expect(isPaletteId({ palette: "leaf" })).toBe(false);
+  });
+
+  it("个人配色 Cookie 序列化与解析只接受合法配色", () => {
+    const encoded = paletteCookie("violet");
+    expect(encoded).toContain(`${PALETTE_COOKIE}=violet`);
+    expect(parsePaletteFromCookieString(`foo=1; ${PALETTE_COOKIE}=violet; bar=2`)).toBe("violet");
+    expect(parsePaletteFromCookieString(`${PALETTE_COOKIE}=unknown`)).toBeNull();
+    expect(clearPaletteCookie()).toContain("max-age=0");
   });
 });

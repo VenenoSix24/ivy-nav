@@ -36,9 +36,11 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const palette = await getPreferredPalette();
+
   return (
-    <html lang="zh-CN" data-palette={getPreferredPalette()} suppressHydrationWarning>
+    <html lang="zh-CN" data-palette={palette} suppressHydrationWarning>
       {/* min-h-lvh 与布局视口一致，不跟着悬浮工具栏伸缩 */}
       <body className="min-h-lvh antialiased">
         <ThemeProvider

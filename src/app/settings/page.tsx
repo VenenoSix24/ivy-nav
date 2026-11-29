@@ -15,7 +15,7 @@ import { IconSetSettings } from "@/components/settings/icon-set-settings";
 import { TagSettings } from "@/components/settings/tag-settings";
 import { EDIT_MODE_COOKIE } from "@/lib/portal/edit-mode";
 import { listIconSets } from "@/lib/icons/library/sets";
-import { getPreferredPalette } from "@/lib/settings/appearance-server";
+import { getPaletteState } from "@/lib/settings/appearance-server";
 import { getDefaultIconFit } from "@/lib/settings/icon-fit";
 import { getSession } from "@/lib/auth/session";
 import { listTagsWithCounts } from "@/lib/portal/queries";
@@ -31,7 +31,7 @@ export default async function SettingsPage() {
   const session = await getSession();
   if (!session) redirect("/login");
 
-  const store = await cookies();
+  const [store, paletteState] = await Promise.all([cookies(), getPaletteState()]);
   const editMode = store.get(EDIT_MODE_COOKIE)?.value === "1";
 
   return (
@@ -46,7 +46,12 @@ export default async function SettingsPage() {
             <ArrowLeft className="size-4" />
             回到首页
           </Link>
-          <ThemeToggle />
+          <ThemeToggle
+            initialPalette={paletteState.palette}
+            siteDefaultPalette={paletteState.siteDefault}
+            initialCustomPalette={paletteState.isCustom}
+            isAdmin
+          />
         </header>
 
         <h1 className="mt-12 text-[28px] font-semibold tracking-[-0.03em]">设置</h1>
@@ -55,7 +60,7 @@ export default async function SettingsPage() {
         </p>
 
         <div className="mt-8 space-y-4">
-          <AppearanceSettings initialPalette={getPreferredPalette()} />
+          <AppearanceSettings initialPalette={paletteState.siteDefault} />
           <EditModeSettings initialEnabled={editMode} />
           <IconSetSettings initialSets={listIconSets()} />
           <IconFitSettings initialFit={getDefaultIconFit()} />
